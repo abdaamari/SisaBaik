@@ -126,16 +126,7 @@ export default function ProviderRewardsClient() {
     setRedeeming(redeemTarget.id);
 
     try {
-      // 1. Potong poin provider segera (status redemption masih pending)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: pointsError } = await (supabase as any).rpc("add_points", {
-        p_user_id: profile.id,
-        p_amount: -redeemTarget.points_cost,
-        p_description: `Tukar hadiah "${redeemTarget.name}" (menunggu persetujuan admin)`,
-      });
-      if (pointsError) throw pointsError;
-
-      // 2. Buat permintaan penukaran
+      // Database validates the price and deducts points in the same transaction.
       const { error } = await (supabase as any).from("reward_redemptions").insert({
         user_id: profile.id,
         reward_id: redeemTarget.id,

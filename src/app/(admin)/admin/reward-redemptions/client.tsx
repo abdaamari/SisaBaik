@@ -98,25 +98,6 @@ export default function AdminRewardRedemptionsClient() {
     if (redemption.status !== "pending") return;
     setBusyId(redemption.id);
     try {
-      // Ambil stok saat ini
-      const { data: rewardData, error: fetchError } = await supabase
-        .from("rewards")
-        .select("stock")
-        .eq("id", redemption.reward_id)
-        .single();
-      if (fetchError) throw fetchError;
-
-      const newStock = (rewardData as any).stock - 1;
-
-      // Kurangi stok hadiah
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: stockError } = await (supabase as any)
-        .from("rewards")
-        .update({ stock: newStock })
-        .eq("id", redemption.reward_id);
-      if (stockError) throw stockError;
-
-      // Update status redemption
       const { error } = await (supabase as any)
         .from("reward_redemptions")
         .update({ status: "fulfilled" })
@@ -136,14 +117,6 @@ export default function AdminRewardRedemptionsClient() {
     if (redemption.status !== "pending") return;
     setBusyId(redemption.id);
     try {
-      // Kembalikan poin ke provider via RPC add_points (amount negatif untuk refund)
-      const { error: refundError } = await (supabase as any).rpc("add_points", {
-        p_user_id: redemption.user_id,
-        p_amount: -redemption.points_spent,
-        p_description: `Refund penukaran "${redemption.rewards?.name ?? "hadiah"}" dibatalkan`,
-      });
-      if (refundError) throw refundError;
-
       const { error } = await (supabase as any)
         .from("reward_redemptions")
         .update({ status: "cancelled" })

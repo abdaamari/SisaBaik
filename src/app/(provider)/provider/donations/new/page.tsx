@@ -217,23 +217,6 @@ export default function NewDonationPage() {
         // Gagal kirim notifikasi tidak boleh gagalkan donasi
       }
 
-      // 4. Beri poin reward kepada penyedia (10 poin per donasi)
-      try {
-        const POINTS_PER_DONATION = 10;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { error: pointsError } = await (supabase as any).rpc("add_points", {
-          p_user_id: user.id,
-          p_amount: POINTS_PER_DONATION,
-          p_description: `Donasi "${data.food_name}"`,
-        });
-        if (pointsError) {
-          // Gagal beri poin tidak boleh gagalkan donasi
-          console.error("Add points error:", pointsError);
-        }
-      } catch {
-        // Abaikan error poin
-      }
-
       toast.success("Donasi berhasil dibuat +10 poin!");
       router.push("/provider/donations");
       // Force reload agar data terbaru muncul
