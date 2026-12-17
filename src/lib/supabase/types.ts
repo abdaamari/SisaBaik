@@ -500,6 +500,10 @@ export type Database = {
         _Args: Record<string, never>;
         _Returns: { id: string; username: string | null; full_name: string | null; organization_name: string; avatar_url: string | null; role: string }[];
       };
+      get_chat_thread_previews: {
+        _Args: Record<string, never>;
+        _Returns: { thread_id: string; sender_id: string; body: string; image_url: string | null; created_at: string }[];
+      };
       send_chat_message: { _Args: { p_thread_id: string; p_body: string }; _Returns: string };
       send_chat_photo_message: { _Args: { p_thread_id: string; p_image_url: string; p_body?: string }; _Returns: string };
     };

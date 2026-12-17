@@ -39,6 +39,14 @@ interface ChatMessage {
   created_at: string;
 }
 
+interface ThreadPreview {
+  thread_id: string;
+  sender_id: string;
+  body: string;
+  image_url: string | null;
+  created_at: string;
+}
+
 const IMAGE_BUCKET = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET_IMAGES ?? "donation-images";
 const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -58,6 +66,7 @@ function ChatInboxContent({ role }: { role: ChatRole }) {
   const supabase = useMemo(() => createClient(), []);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [profiles, setProfiles] = useState<Record<string, ChatProfile>>({});
+  const [previews, setPreviews] = useState<Record<string, ThreadPreview>>({});
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -121,6 +130,10 @@ function ChatInboxContent({ role }: { role: ChatRole }) {
       const { data: displayProfiles } = await supabase.rpc("get_chat_profiles_v2", {} as never);
       if (Array.isArray(displayProfiles)) {
         setProfiles(Object.fromEntries((displayProfiles as ChatProfile[]).map(p => [p.id, p])));
+      }
+      const { data: previewRows } = await supabase.rpc("get_chat_thread_previews", {} as never);
+      if (Array.isArray(previewRows)) {
+        setPreviews(Object.fromEntries((previewRows as ThreadPreview[]).map(p => [p.thread_id, p])));
       }
 
       const requested = requestedThreadId
@@ -228,13 +241,16 @@ function ChatInboxContent({ role }: { role: ChatRole }) {
                   >
                     <span className="flex items-center gap-3">
                       <ChatAvatar profile={profiles[otherParticipant(thread, userId, profiles)]} label={thread.kind === "donation" ? thread.subject : "Admin SisaBaik"} />
-                      <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-foreground">{thread.subject}</span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {thread.kind === "donation" ? "Chat donasi" : "Chat bantuan Admin"}
-                      <span aria-hidden="true"> · </span>
-                      {formatChatTime(thread.last_message_at)}
-                    </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-foreground">{thread.subject}</span>
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                          {formatThreadPreview(previews[thread.id], userId)}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-muted-foreground/80">
+                          {thread.kind === "donation" ? "Chat donasi" : "Chat bantuan Admin"}
+                          <span aria-hidden="true"> · </span>
+                          {formatChatTime(previews[thread.id]?.created_at ?? thread.last_message_at)}
+                        </span>
                       </span>
                     </span>
                   </button>
@@ -678,6 +694,17 @@ function ChatConversation({
 function otherParticipant(thread: ChatThread, userId: string | null, profiles: Record<string, ChatProfile>) {
   if (thread.kind === "donation") return (thread.provider_id === userId ? thread.partner_id : thread.provider_id) ?? "";
   return thread.requester_id !== userId ? thread.requester_id ?? "" : Object.values(profiles).find(p => p.role === "admin")?.id ?? "";
+}
+
+function formatThreadPreview(preview: ThreadPreview | undefined, userId: string | null) {
+  if (!preview) return "Belum ada pesan";
+  const prefix = userId && preview.sender_id.toLowerCase() === userId.toLowerCase() ? "Anda: " : "";
+  const cleaned = preview.body.replace(/\s+/g, " ").trim();
+  if (preview.image_url) {
+    const caption = cleaned === "📷" ? "" : cleaned;
+    return prefix + (caption ? `📷 ${caption}` : "📷 Foto");
+  }
+  return prefix + (cleaned || "Belum ada pesan");
 }
 
 function formatChatTime(value: string) {
