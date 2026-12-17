@@ -423,9 +423,9 @@ export type Database = {
         ];
       };
       chat_messages: {
-        Row: { id: string; thread_id: string; sender_id: string; body: string; created_at: string };
-        Insert: { id?: string; thread_id: string; sender_id: string; body: string; created_at?: string };
-        Update: { id?: string; thread_id?: string; sender_id?: string; body?: string; created_at?: string };
+        Row: { id: string; thread_id: string; sender_id: string; body: string; image_url: string | null; created_at: string };
+        Insert: { id?: string; thread_id: string; sender_id: string; body: string; image_url?: string | null; created_at?: string };
+        Update: { id?: string; thread_id?: string; sender_id?: string; body?: string; image_url?: string | null; created_at?: string };
         Relationships: [
           { foreignKeyName: 'chat_messages_thread_id_fkey'; columns: ['thread_id']; isOneToOne: false; referencedTable: 'chat_threads'; referencedColumns: ['id'] },
           { foreignKeyName: 'chat_messages_sender_id_fkey'; columns: ['sender_id']; isOneToOne: false; referencedTable: 'profiles'; referencedColumns: ['id'] }
@@ -496,7 +496,12 @@ export type Database = {
       };
       get_or_create_donation_chat: { _Args: { p_donation_id: string }; _Returns: string };
       get_or_create_support_chat: { _Args: Record<string, never>; _Returns: string };
+      get_chat_profiles_v2: {
+        _Args: Record<string, never>;
+        _Returns: { id: string; username: string | null; full_name: string | null; organization_name: string; avatar_url: string | null; role: string }[];
+      };
       send_chat_message: { _Args: { p_thread_id: string; p_body: string }; _Returns: string };
+      send_chat_photo_message: { _Args: { p_thread_id: string; p_image_url: string; p_body?: string }; _Returns: string };
     };
     Enums: {
       [_ in never]: never;

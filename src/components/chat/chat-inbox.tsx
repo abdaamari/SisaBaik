@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, MessageCircle, Send, Smile } from "lucide-react";
+import { ArrowLeft, ImagePlus, Loader2, MessageCircle, Send, Smile, X } from "lucide-react";
 import { ChatAvatar, profileName, type ChatProfile } from "@/components/chat/chat-avatar";
 import { useChatTyping } from "@/hooks/use-chat-typing";
 import { toast } from "sonner";
@@ -35,8 +35,12 @@ interface ChatMessage {
   thread_id: string;
   sender_id: string;
   body: string;
+  image_url?: string | null;
   created_at: string;
 }
+
+const IMAGE_BUCKET = process.env.NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET_IMAGES ?? "donation-images";
+const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export function ChatInbox({ role }: { role: ChatRole }) {
   return (
@@ -114,7 +118,7 @@ function ChatInboxContent({ role }: { role: ChatRole }) {
         ...donationThreads,
       ].sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
       setThreads(allThreads);
-      const { data: displayProfiles } = await supabase.rpc("get_chat_profiles", {} as never);
+      const { data: displayProfiles } = await supabase.rpc("get_chat_profiles_v2", {} as never);
       if (Array.isArray(displayProfiles)) {
         setProfiles(Object.fromEntries((displayProfiles as ChatProfile[]).map(p => [p.id, p])));
       }
@@ -281,7 +285,10 @@ function ChatConversation({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<{ file: File; previewUrl: string } | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; caption?: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { typing, update: updateTyping, stop: stopTyping } = useChatTyping(thread.id, userId);
   const counterpart = profiles[otherParticipant(thread, userId, profiles)];
   const [isLoading, setIsLoading] = useState(true);
@@ -301,7 +308,7 @@ function ChatConversation({
   const fetchMessages = useCallback(async () => {
     const { data, error } = await supabase
       .from("chat_messages")
-      .select("id, thread_id, sender_id, body, created_at")
+      .select("id, thread_id, sender_id, body, image_url, created_at")
       .eq("thread_id", thread.id)
       .order("created_at", { ascending: true });
     if (error) throw error;
@@ -364,10 +371,34 @@ function ChatConversation({
     }
   }, [isLoading, messages, storageKey]);
 
+  useEffect(() => {
+    const previewUrl = pendingPhoto?.previewUrl;
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [pendingPhoto?.previewUrl]);
+
+  const handlePhotoChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("File harus berupa gambar (JPG, PNG, WebP).");
+      return;
+    }
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      toast.error("Ukuran foto maksimal 5 MB.");
+      return;
+    }
+    setPendingPhoto({ file, previewUrl: URL.createObjectURL(file) });
+    setEmojiOpen(false);
+  };
+
   const sendMessage = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const body = draft.trim();
-    if (!body || isSending) return;
+    const photo = pendingPhoto;
+    if ((!body && !photo) || isSending) return;
     setIsSending(true);
     stopTyping();
     setEmojiOpen(false);
@@ -378,7 +409,8 @@ function ChatConversation({
       id: optimisticId,
       thread_id: thread.id,
       sender_id: userId,
-      body,
+      body: body || (photo ? "📷" : ""),
+      image_url: photo?.previewUrl ?? null,
       created_at: new Date().toISOString(),
     };
     setMessages((current) =>
@@ -387,15 +419,37 @@ function ChatConversation({
       ),
     );
 
+    let uploadedPath: string | null = null;
     try {
-      const { error } = await supabase.rpc("send_chat_message", {
-        p_thread_id: thread.id,
-        p_body: body,
-      } as never);
-      if (error) throw error;
+      if (photo) {
+        const ext = photo.file.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+        const path = `${userId}/chat/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from(IMAGE_BUCKET)
+          .upload(path, photo.file, { contentType: photo.file.type || "image/jpeg", upsert: false });
+        if (uploadError) throw uploadError;
+        uploadedPath = path;
+        const { data: urlData } = supabase.storage.from(IMAGE_BUCKET).getPublicUrl(path);
+        const { error } = await supabase.rpc("send_chat_photo_message", {
+          p_thread_id: thread.id,
+          p_image_url: urlData.publicUrl,
+          p_body: body,
+        } as never);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.rpc("send_chat_message", {
+          p_thread_id: thread.id,
+          p_body: body,
+        } as never);
+        if (error) throw error;
+      }
       setDraft("");
+      setPendingPhoto(null);
       await fetchMessages();
     } catch (error) {
+      if (uploadedPath) {
+        await supabase.storage.from(IMAGE_BUCKET).remove([uploadedPath]).catch(() => {});
+      }
       // Rollback optimistic message on error.
       setMessages((current) => current.filter((m) => m.id !== optimisticId));
       const message = error instanceof Error ? error.message : "Pesan gagal dikirim. Coba lagi.";
@@ -465,7 +519,28 @@ function ChatConversation({
                 {!mine && <ChatAvatar profile={profiles[message.sender_id]} label={senderLabel(message)} />}
                 <article className={cn("max-w-[min(85%,38rem)] rounded-2xl px-4 py-3", shouldAlignRight ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted text-foreground")}>
                   <p className={cn("mb-1 text-[11px] font-semibold", shouldAlignRight ? "text-primary-foreground/75" : "text-muted-foreground")}>{senderLabel(message)}</p>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.body}</p>
+                  {message.image_url && (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxImage({
+                        url: message.image_url!,
+                        caption: message.body.trim() === "📷" ? senderLabel(message) : message.body,
+                      })}
+                      className="mb-1.5 block overflow-hidden rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
+                      aria-label="Perbesar foto pesan"
+                    >
+                      {/* User-uploaded chat image served from Supabase Storage. */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={message.image_url}
+                        alt={message.body.trim() === "📷" ? "Foto pesan" : message.body}
+                        className="max-h-64 w-full max-w-[16rem] rounded-xl object-cover transition-opacity hover:opacity-95"
+                      />
+                    </button>
+                  )}
+                  {(!message.image_url || message.body.trim() !== "📷") && (
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.body}</p>
+                  )}
                   <time className={cn("mt-1 block text-[10px]", shouldAlignRight ? "text-right text-primary-foreground/70" : "text-left text-muted-foreground")} dateTime={message.created_at}>
                     {formatChatTime(message.created_at)}
                   </time>
@@ -485,6 +560,31 @@ function ChatConversation({
           </span>
         </span>}
       </div>
+      {pendingPhoto && (
+        <div className="flex shrink-0 items-center gap-3 border-t border-border bg-muted/40 px-4 py-2.5 sm:px-6">
+          {/* Local preview URL created with URL.createObjectURL. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={pendingPhoto.previewUrl}
+            alt="Pratinjau foto"
+            className="size-12 shrink-0 rounded-lg border border-border object-cover"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-foreground">{pendingPhoto.file.name}</p>
+            <p className="text-[11px] text-muted-foreground">Foto siap dikirim · Tambah keterangan (opsional)</p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isSending}
+            aria-label="Hapus foto"
+            onClick={() => setPendingPhoto(null)}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
       {emojiOpen && <div id={`emoji-${thread.id}`} className="flex shrink-0 flex-wrap gap-1 border-t border-border px-4 py-2" role="group" aria-label="Pilih emoji">
         {["😊", "😀", "😂", "❤️", "👍", "🙏", "🎉", "🤝", "🍱", "🍞", "🚚", "📍", "✅", "👋", "🥰", "😅"].map(emoji =>
           <button key={emoji} type="button" aria-label={`Tambahkan ${emoji}`} className="size-10 rounded-lg text-xl hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
@@ -500,7 +600,24 @@ function ChatConversation({
               requestAnimationFrame(() => input?.setSelectionRange(start + emoji.length, start + emoji.length));
             }}>{emoji}</button>)}
       </div>}
-      <form onSubmit={sendMessage} className="flex shrink-0 items-end gap-3 border-t border-border bg-card p-4 sm:px-6">
+      <form onSubmit={sendMessage} className="flex shrink-0 items-end gap-2 border-t border-border bg-card p-4 sm:gap-3 sm:px-6">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handlePhotoChange}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          disabled={isSending}
+          aria-label="Lampirkan foto"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <ImagePlus aria-hidden="true" />
+        </Button>
         <Button type="button" variant="ghost" size="icon-lg" disabled={isSending} aria-label="Pilih emoji" aria-expanded={emojiOpen} aria-controls={`emoji-${thread.id}`} onClick={() => setEmojiOpen(open => !open)}>
           <Smile aria-hidden="true" />
         </Button>
@@ -510,17 +627,50 @@ function ChatConversation({
           onChange={(event) => { const value = event.target.value.slice(0, 2000); setDraft(value); updateTyping(value); }}
           onBlur={stopTyping}
           onKeyDown={event => { if (event.key === "Escape") setEmojiOpen(false); }}
-          placeholder="Tulis pesan…"
+          placeholder={pendingPhoto ? "Tambah keterangan foto (opsional)…" : "Tulis pesan…"}
           aria-label="Tulis pesan"
           autoComplete="off"
           disabled={isSending}
           className="min-h-11"
         />
-        <Button type="submit" size="icon-lg" disabled={!draft.trim() || isSending} aria-label="Kirim pesan">
+        <Button type="submit" size="icon-lg" disabled={(!draft.trim() && !pendingPhoto) || isSending} aria-label="Kirim pesan">
           {isSending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}
         </Button>
       </form>
       <p className="shrink-0 bg-card px-4 pb-3 text-center text-[11px] text-muted-foreground sm:px-6">Pesan dilindungi akses privat berbasis akun.</p>
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tampilan penuh foto pesan"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-lg"
+            aria-label="Tutup foto"
+            className="absolute right-4 top-4 text-white hover:bg-white/15 hover:text-white"
+            onClick={() => setLightboxImage(null)}
+          >
+            <X className="size-6" aria-hidden="true" />
+          </Button>
+          {/* Fullscreen chat image served from Supabase Storage. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={lightboxImage.url}
+            alt={lightboxImage.caption ?? "Foto pesan"}
+            className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+          {lightboxImage.caption && (
+            <p className="mt-3 max-w-lg rounded-full bg-white/15 px-4 py-1.5 text-center text-xs font-medium text-white">
+              {lightboxImage.caption}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
