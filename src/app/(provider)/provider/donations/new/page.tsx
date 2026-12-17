@@ -217,7 +217,7 @@ export default function NewDonationPage() {
         // Gagal kirim notifikasi tidak boleh gagalkan donasi
       }
 
-      toast.success("Donasi berhasil dibuat +10 poin!");
+      toast.success("Donasi berhasil dibuat! +10 poin akan masuk setelah donasi selesai disalurkan.");
       router.push("/provider/donations");
       // Force reload agar data terbaru muncul
       setTimeout(() => {

@@ -24,6 +24,7 @@ export type Database = {
           latitude: number | null;
           longitude: number | null;
           expiry_notified_at: string | null;
+          points_awarded_at: string | null;
           status: 'available' | 'claimed' | 'delivered' | 'cancelled';
           created_at: string;
           updated_at: string;
@@ -42,6 +43,7 @@ export type Database = {
           latitude?: number | null;
           longitude?: number | null;
           expiry_notified_at?: string | null;
+          points_awarded_at?: string | null;
           status?: 'available' | 'claimed' | 'delivered' | 'cancelled';
           created_at?: string;
           updated_at?: string;
@@ -60,6 +62,7 @@ export type Database = {
           latitude?: number | null;
           longitude?: number | null;
           expiry_notified_at?: string | null;
+          points_awarded_at?: string | null;
           status?: 'available' | 'claimed' | 'delivered' | 'cancelled';
           created_at?: string;
           updated_at?: string;
