@@ -91,8 +91,8 @@ export default function PartnerDashboardPage() {
       ] = await Promise.all([
         supabase.from('donations').select('*', { count: 'exact', head: true }).eq('status', 'available'),
         supabase.from('donations').select('*', { count: 'exact', head: true }).eq('status', 'claimed'),
-        supabase.from('orders').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-        supabase.from('orders').select('*', { count: 'exact', head: true }).eq('status', 'completed'),
+        supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+        supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
       ]);
 
       setDashboardData({

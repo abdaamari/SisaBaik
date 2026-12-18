@@ -91,6 +91,8 @@ export default function PartnerOrdersPage() {
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [pending, setPending] = useState<{ order: OrderRow; next: OrderAction } | null>(null);
+  const [pickupCode, setPickupCode] = useState("");
+  const [pickupCodeError, setPickupCodeError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -143,9 +145,21 @@ export default function PartnerOrdersPage() {
   const handleUpdate = async () => {
     if (!pending) return;
     const { order, next } = pending;
+    const cleanCode = pickupCode.replace(/\D/g, "").slice(0, 4);
+    if (next === "completed" && cleanCode.length !== 4) {
+      setPickupCodeError("Masukkan 4 digit kode serah-terima dari penyedia.");
+      return;
+    }
+    setPickupCodeError(null);
     setUpdatingId(order.id);
     try {
-      const { data, error } = await (supabase as unknown as { rpc: (n: string, a: Record<string, string>) => Promise<{ data: { success: boolean; error?: string }; error: unknown }> }).rpc("update_order_status", { p_order_id: order.id, p_new_status: next }) as { data: { success: boolean; error?: string } | null; error: unknown };
+      const rpcClient = supabase as unknown as {
+        rpc: (n: string, a: Record<string, string>) => Promise<{ data: { success: boolean; error?: string }; error: unknown }>;
+      };
+      const { data, error } =
+        next === "completed"
+          ? await rpcClient.rpc("complete_order_with_code", { p_order_id: order.id, p_pickup_code: cleanCode })
+          : await rpcClient.rpc("update_order_status", { p_order_id: order.id, p_new_status: next });
       if (error) throw error;
       if (!data?.success) throw new Error(data?.error ?? "Gagal memperbarui status");
 
@@ -173,9 +187,12 @@ export default function PartnerOrdersPage() {
 
       toast.success(next === "completed" ? "Pesanan selesai." : next === "cancelled" ? "Pesanan dibatalkan." : "Status diperbarui.");
       setPending(null);
+      setPickupCode("");
+      setPickupCodeError(null);
       await fetchOrders();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Gagal memperbarui pesanan";
+      if (next === "completed") setPickupCodeError(msg);
       toast.error(msg);
     } finally { setUpdatingId(null); }
   };
@@ -301,7 +318,14 @@ export default function PartnerOrdersPage() {
                               </Button>
                             )}
                             {isTransit && (
-                              <Button disabled={busy} onClick={() => setPending({ order: o, next: "completed" })}>
+                              <Button
+                                disabled={busy}
+                                onClick={() => {
+                                  setPickupCode("");
+                                  setPickupCodeError(null);
+                                  setPending({ order: o, next: "completed" });
+                                }}
+                              >
                                 <CheckCircle aria-hidden="true" />
                                 Tandai selesai
                               </Button>
@@ -331,17 +355,81 @@ export default function PartnerOrdersPage() {
       )}
 
       <ConfirmDialog
-        open={pending !== null}
+        open={pending !== null && pending.next !== "completed"}
         onOpenChange={(open) => {
           if (!open) setPending(null);
         }}
-        title={pending ? ACTION_COPY[pending.next].title : ""}
-        description={pending ? ACTION_COPY[pending.next].description : undefined}
-        confirmLabel={pending ? ACTION_COPY[pending.next].confirm : "Konfirmasi"}
-        tone={pending ? ACTION_COPY[pending.next].tone : "default"}
+        title={pending && pending.next !== "completed" ? ACTION_COPY[pending.next].title : ""}
+        description={pending && pending.next !== "completed" ? ACTION_COPY[pending.next].description : undefined}
+        confirmLabel={pending && pending.next !== "completed" ? ACTION_COPY[pending.next].confirm : "Konfirmasi"}
+        tone={pending && pending.next !== "completed" ? ACTION_COPY[pending.next].tone : "default"}
         loading={updatingId !== null}
         onConfirm={handleUpdate}
       />
+
+      {pending?.next === "completed" && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pickup-code-dialog-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
+            <h2 id="pickup-code-dialog-title" className="font-heading text-lg font-bold">
+              Verifikasi kode serah-terima
+            </h2>
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              Minta kode 4 digit dari penyedia makanan saat penjemputan untuk menyelesaikan pesanan ini.
+            </p>
+            <div className="mt-4 space-y-2">
+              <label htmlFor="pickup-code-input" className="text-sm font-semibold">
+                Kode 4 digit
+              </label>
+              <input
+                id="pickup-code-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={4}
+                value={pickupCode}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                  setPickupCode(digits);
+                  if (pickupCodeError) setPickupCodeError(null);
+                }}
+                placeholder="••••"
+                className="w-full rounded-xl border border-input bg-background px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.5em] focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              {pickupCodeError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {pickupCodeError}
+                </p>
+              )}
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={updatingId !== null}
+                onClick={() => {
+                  setPending(null);
+                  setPickupCode("");
+                  setPickupCodeError(null);
+                }}
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                disabled={updatingId !== null || pickupCode.replace(/\D/g, "").length !== 4}
+                onClick={() => void handleUpdate()}
+              >
+                {updatingId !== null ? "Memverifikasi..." : "Selesaikan pesanan"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
